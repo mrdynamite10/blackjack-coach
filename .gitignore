@@ -1,0 +1,28 @@
+# Things git should NOT keep: anything I can make again from the code.
+
+# Compiled C programs (made by gcc, different on every computer)
+blackjack
+test_blackjack
+bj_under_test
+*.o
+*.out
+*.exe
+
+# Leftover from the security test, in case a run is stopped halfway
+bj_hacked
+
+# Saved Docker images are big (they go through GitHub Actions artifacts instead)
+*.tar
+
+# Test reports made by the pipelines
+*-results.txt
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Editor and system junk
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
