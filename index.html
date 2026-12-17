@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blackjack Coach</title>
+
+  <style>
+    /* My colours in one place, so I can change the whole look here */
+    :root {
+      --felt: #0f5132;
+      --felt-dark: #0a3622;
+      --gold: #e0b04a;
+      --card: #fdfaf3;
+      --red: #c0392b;
+      --ink: #1b1b1b;
+      --hit: #e67e22;
+      --stand: #27ae60;
+      --double: #2980b9;
+      --split: #8e44ad;
+      --bust: #7f1d1d;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Georgia, "Times New Roman", serif;
+      color: #f3efe2;
+      /* radial gradient = lighter in the middle, like a lamp over the table */
+      background: radial-gradient(ellipse at top, var(--felt) 0%, var(--felt-dark) 75%);
+    }
+
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 20px 60px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      letter-spacing: 1px;
+      color: var(--gold);
+    }
+    .subtitle { margin: 6px 0 28px; opacity: .8; }
+
+    h2 {
+      font-size: 15px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: var(--gold);
+      margin: 26px 0 10px;
+    }
+
+    /* The row of 13 small buttons to pick a card */
+    .picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .picker button {
+      width: 44px;
+      height: 44px;
+      border: 1px solid rgba(255, 255, 255, .25);
+      border-radius: 8px;
+      background: rgba(0, 0, 0, .25);
+      color: #fff;
+      font: bold 16px Georgia, serif;
+      cursor: pointer;
+    }
+    .picker button:hover { border-color: var(--gold); }
+    .picker button.chosen { background: var(--gold); color: var(--ink); }
+
+    /* The cards on the table */
+    .table-row {
+      display: flex;
+      gap: 10px;
+      min-height: 104px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    .card {
+      width: 70px;
+      height: 98px;
+      border-radius: 9px;
+      background: var(--card);
+      color: var(--ink);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, .35);
+      position: relative;
+      font-weight: bold;
+    }
+    .card.red { color: var(--red); }
+    .card .corner { position: absolute; top: 6px; left: 8px; font-size: 18px; line-height: 1; }
+    .card .middle { position: absolute; inset: 0; display: grid; place-items: center; font-size: 34px; }
+    .card.removable { cursor: pointer; }
+    .card.removable:hover { outline: 3px solid var(--gold); }
+    .empty-slot {
+      width: 70px;
+      height: 98px;
+      border: 2px dashed rgba(255, 255, 255, .3);
+      border-radius: 9px;
+    }
+    .hint { font-size: 13px; opacity: .65; margin-top: 6px; }
+
+    .actions { margin-top: 28px; display: flex; gap: 10px; }
+    .actions button {
+      padding: 12px 26px;
+      border: none;
+      border-radius: 30px;
+      font: bold 16px Georgia, serif;
+      cursor: pointer;
+    }
+    #ask { background: var(--gold); color: var(--ink); }
+    #ask:disabled { opacity: .4; cursor: not-allowed; }
+    #clear { background: transparent; color: #f3efe2; border: 1px solid rgba(255, 255, 255, .4); }
+
+    /* The answer box */
+    #answer {
+      margin-top: 30px;
+      padding: 22px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, .3);
+      display: none;               /* hidden until the first answer */
+    }
+    #advice {
+      display: inline-block;
+      padding: 8px 22px;
+      border-radius: 8px;
+      font: bold 30px Georgia, serif;
+      letter-spacing: 2px;
+      color: #fff;
+    }
+    .HIT    { background: var(--hit); }
+    .STAND  { background: var(--stand); }
+    .DOUBLE { background: var(--double); }
+    .SPLIT  { background: var(--split); }
+    .BUST   { background: var(--bust); }
+    #why { margin: 12px 0 18px; }
+    #total { font-size: 20px; }
+
+    /* The bust-risk bar: grey track, coloured fill */
+    .meter {
+      height: 14px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, .15);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    #meter-fill {
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, var(--stand), var(--hit), var(--red));
+      transition: width .4s;
+    }
+    .error-text { color: #ffb4a8; font-size: 18px; }
+    #raw { font-family: monospace; font-size: 12px; opacity: .55; margin-top: 16px; }
+  </style>
+</head>
+
+<body>
+<main>
+  <h1>&#9824; Blackjack Coach</h1>
+  <p class="subtitle">Pick the dealer's card and yours. The C program in the Docker image tells you what to do.</p>
+
+  <h2>Dealer shows</h2>
+  <div class="picker" id="dealer-picker"></div>
+  <div class="table-row" id="dealer-row"></div>
+
+  <h2>Your hand</h2>
+  <div class="picker" id="hand-picker"></div>
+  <div class="table-row" id="hand-row"></div>
+  <p class="hint">Click a card in your hand to take it back.</p>
+
+  <div class="actions">
+    <button id="ask" disabled>Ask the coach</button>
+    <button id="clear">New hand</button>
+  </div>
+
+  <!-- The answer appears here -->
+  <section id="answer">
+    <span id="advice"></span>
+    <p id="why"></p>
+    <div id="total"></div>
+    <div id="risk-block">
+      <p style="margin: 16px 0 0;">Chance to bust on the next card: <b id="risk-number"></b></p>
+      <div class="meter"><div id="meter-fill"></div></div>
+    </div>
+    <p id="raw"></p>
+  </section>
+</main>
+
+<script>
+  var RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+  var SUITS = ["♠", "♥", "♦", "♣"];   // spades, hearts, diamonds, clubs
+
+  // One short sentence for every answer the coach can give
+  var WHY = {
+    HIT:    "Take another card. Standing here loses more often.",
+    STAND:  "Keep what you have and let the dealer take the risk.",
+    DOUBLE: "Double your bet, take exactly one more card. Good spot for you.",
+    SPLIT:  "Split the pair into two hands, one bet on each.",
+    BUST:   "Over 21. This hand is already lost."
+  };
+
+  // What is on the table right now
+  var dealer = null;      // e.g. "9"
+  var hand = [];          // e.g. ["A", "7"]
+
+  // Draws one playing card. The suit is only decoration: blackjack ignores suits.
+  function drawCard(rank, suitIndex) {
+    var suit = SUITS[suitIndex % 4];
+    var card = document.createElement("div");
+    card.className = "card" + (suit === "♥" || suit === "♦" ? " red" : "");
+    var corner = document.createElement("span");
+    corner.className = "corner";
+    corner.textContent = rank;
+    var middle = document.createElement("span");
+    middle.className = "middle";
+    middle.textContent = suit;
+    card.append(corner, middle);
+    return card;
+  }
+
+  // Builds the 13 buttons of a picker. onPick runs when one is clicked.
+  function buildPicker(id, onPick) {
+    var box = document.getElementById(id);
+    RANKS.forEach(function (rank) {
+      var b = document.createElement("button");
+      b.textContent = rank;
+      b.onclick = function () { onPick(rank); };
+      box.append(b);
+    });
+  }
+
+  // Redraws the table after every click
+  function render() {
+    var dealerRow = document.getElementById("dealer-row");
+    dealerRow.textContent = "";
+    if (dealer) {
+      dealerRow.append(drawCard(dealer, 0));
+    } else {
+      dealerRow.append(Object.assign(document.createElement("div"), { className: "empty-slot" }));
+    }
+
+    var handRow = document.getElementById("hand-row");
+    handRow.textContent = "";
+    hand.forEach(function (rank, i) {
+      var c = drawCard(rank, i + 1);
+      c.classList.add("removable");
+      c.title = "Take this card back";
+      c.onclick = function () { hand.splice(i, 1); render(); };
+      handRow.append(c);
+    });
+    if (hand.length < 2) {
+      handRow.append(Object.assign(document.createElement("div"), { className: "empty-slot" }));
+    }
+
+    // highlight the dealer's chosen button
+    document.querySelectorAll("#dealer-picker button").forEach(function (b) {
+      b.classList.toggle("chosen", b.textContent === dealer);
+    });
+
+    // The coach needs the dealer's card and at least two of mine
+    document.getElementById("ask").disabled = !(dealer && hand.length >= 2);
+  }
+
+  // Sends the hand to server.py, which runs: docker run blackjack:1.0 <dealer> <cards>
+  function askCoach() {
+    var url = "/coach?dealer=" + encodeURIComponent(dealer) +
+              "&cards=" + encodeURIComponent(hand.join(" "));
+    fetch(url)
+      .then(function (r) { return r.json(); })
+      .then(showAnswer)
+      .catch(function () {
+        showAnswer({ ok: false, output: "The server did not answer. Is python3 server.py running?" });
+      });
+  }
+
+  // The C program prints one line, for example:
+  //   You: A 7 = soft 18 | Dealer: 9 | Advice: HIT | Bust risk: 0.0%
+  //   You: K 9 5 = hard 24 | Dealer: 6 | BUST, this hand is lost
+  // I cut it at " | " and put every piece in its place.
+  function showAnswer(data) {
+    var box = document.getElementById("answer");
+    var advice = document.getElementById("advice");
+    var why = document.getElementById("why");
+    var riskBlock = document.getElementById("risk-block");
+    box.style.display = "block";
+    document.getElementById("raw").textContent = data.output;
+
+    if (!data.ok) {
+      advice.textContent = "";
+      advice.className = "";
+      why.className = "error-text";
+      why.textContent = data.output;
+      document.getElementById("total").textContent = "";
+      riskBlock.style.display = "none";
+      return;
+    }
+
+    var parts = data.output.split(" | ");
+    var total = parts[0].split(" = ")[1];                 // "soft 18"
+    var isBust = data.output.indexOf("BUST") !== -1;
+    var word = isBust ? "BUST" : parts[2].replace("Advice: ", "");
+
+    advice.textContent = word;
+    advice.className = word;
+    why.className = "";
+    why.textContent = WHY[word];
+    document.getElementById("total").textContent = "Your total: " + total;
+
+    riskBlock.style.display = isBust ? "none" : "block";
+    if (!isBust) {
+      var risk = parts[3].replace("Bust risk: ", "");     // "59.2%"
+      document.getElementById("risk-number").textContent = risk;
+      document.getElementById("meter-fill").style.width = risk;
+    }
+  }
+
+  buildPicker("dealer-picker", function (rank) { dealer = rank; render(); });
+  buildPicker("hand-picker", function (rank) {
+    if (hand.length < 11) { hand.push(rank); render(); }
+  });
+  document.getElementById("ask").onclick = askCoach;
+  document.getElementById("clear").onclick = function () {
+    dealer = null;
+    hand = [];
+    document.getElementById("answer").style.display = "none";
+    render();
+  };
+  render();
+</script>
+</body>
+</html>
