@@ -1,0 +1,66 @@
+# ci-monitoring.yml - the third pipeline (extra): Prometheus + Grafana.
+# Checks that the numbers flow from server.py to Prometheus to Grafana.
+name: CI Monitoring
+
+on:
+  push:
+    branches: [main, broken]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # 1. promtool reads prometheus.yml and alerts.yml and finds typos before anything starts
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check prometheus.yml and alerts.yml
+        # promtool lives inside the Prometheus image. The -v lines put my two
+        # files where prometheus.yml expects them.
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            prom/prometheus:v3.5.0 \
+            check config /etc/prometheus/prometheus.yml
+
+  # 2. Start everything for real and check it
+  monitoring-test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t blackjack:1.0 .
+
+      - name: Start the website, Prometheus and Grafana
+        run: |
+          # HOST=0.0.0.0 so the Prometheus container can reach the website
+          HOST=0.0.0.0 python3 server.py &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -s http://localhost:8000 > /dev/null && break
+            sleep 1
+          done
+          docker compose up -d
+          # Grafana starts last and slowest: wait up to 60 s
+          for _ in $(seq 1 60); do
+            curl -s http://localhost:3000/api/health > /dev/null && break
+            sleep 1
+          done
+
+      - name: Run the monitoring tests
+        run: |
+          set -o pipefail
+          sh test-monitoring.sh | tee monitoring-test-results.txt
+
+      - name: Show the container logs if something broke
+        if: failure()
+        run: docker compose logs
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitoring-test-results
+          path: monitoring-test-results.txt

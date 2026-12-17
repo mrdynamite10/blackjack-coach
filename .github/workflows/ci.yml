@@ -1,0 +1,182 @@
+# ci.yml - the main pipeline: the C code, the Docker image and Kubernetes.
+# (The website has its own pipeline in ci-website.yml.)
+#
+# The order, and why:
+#   lint ──> c-tests ──> docker ──> kubernetes ──> publish (main only)
+# Cheap checks first. If the Dockerfile has a mistake, there is no point
+# in starting a Kubernetes cluster that takes a minute to boot.
+
+name: CI
+
+on:
+  # every push to main, and to "broken" (the branch where I break things on purpose)
+  push:
+    branches: [main, broken]
+  # every pull request
+  pull_request:
+  # a "Run workflow" button in the Actions tab, to start it by hand
+  workflow_dispatch:
+
+jobs:
+  # 1. Read the files without running them (a spell-checker for code)
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      # Download my repository onto the fresh virtual machine
+      - uses: actions/checkout@v4
+
+      # hadolint checks the Dockerfile for bad habits
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: error
+
+      # shellcheck checks my shell scripts. It is already installed on GitHub's Ubuntu.
+      - name: Check the shell scripts
+        run: shellcheck test.sh test-web.sh test-monitoring.sh
+
+  # 2. The C tests, straight on the machine, no Docker yet
+  c-tests:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run test_blackjack.c
+        run: |
+          # set -o pipefail: if the tests fail, the step fails, even with | tee after it
+          set -o pipefail
+          gcc -Wall -Wextra -o test_blackjack test_blackjack.c
+          ./test_blackjack | tee c-test-results.txt
+      - name: Keep the test report
+        # always() = upload it even when the tests failed, so I can read why
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c-test-results
+          path: c-test-results.txt
+
+  # 3. Build the image (the C tests run AGAIN inside the build) and test the container
+  docker:
+    needs: c-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          # load: true = keep the image on this machine for the next steps
+          load: true
+          tags: blackjack:1.0
+
+      - name: Run the image tests
+        run: |
+          set -o pipefail
+          sh test.sh blackjack:1.0 | tee image-test-results.txt
+
+      - name: Save the image as a file
+        # Every job runs on a NEW machine. The Kubernetes job cannot see this
+        # image unless I hand it over as a file.
+        run: docker save blackjack:1.0 -o blackjack-image.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-output
+          path: |
+            image-test-results.txt
+            blackjack-image.tar
+
+  # 4. Run my Jobs in a real (small) Kubernetes cluster
+  kubernetes:
+    needs: docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Get the image file from job 3
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-output
+
+      - name: Start minikube
+        uses: medyagh/setup-minikube@latest
+
+      - name: Put the image inside minikube
+        run: |
+          docker load -i blackjack-image.tar
+          minikube image load blackjack:1.0
+
+      - name: One Pod - Job.yaml must succeed
+        run: |
+          kubectl apply -f Job.yaml
+          kubectl wait --for=condition=complete job/blackjack-job --timeout=90s
+          kubectl logs job/blackjack-job
+          # Not only "it finished", but "it gave the right advice"
+          kubectl logs job/blackjack-job | grep -F "Advice: HIT"
+
+      - name: Bad input - Job-bad.yaml must fail
+        run: |
+          kubectl apply -f Job-bad.yaml
+          # Here, success means the Job FAILED
+          kubectl wait --for=condition=failed job/blackjack-bad-job --timeout=90s
+          kubectl logs job/blackjack-bad-job || true
+
+      - name: Many Pods - Job-table.yaml must run 5 seats
+        run: |
+          kubectl apply -f Job-table.yaml
+          kubectl wait --for=condition=complete job/blackjack-table --timeout=180s
+          kubectl logs -l job-name=blackjack-table --prefix
+          # Count the Pods: there must be exactly 5
+          pods=$(kubectl get pods -l job-name=blackjack-table --no-headers | wc -l)
+          echo "Pods started: $pods"
+          test "$pods" -eq 5
+          # Every advice word must show up somewhere at the table.
+          # I save the logs once, then search the saved text (<<< feeds a text to grep).
+          table_logs=$(kubectl logs -l job-name=blackjack-table)
+          for word in STAND HIT SPLIT DOUBLE blackjack; do
+            grep -qF "$word" <<< "$table_logs" || { echo "missing $word"; exit 1; }
+          done
+
+      - name: Timer - CronJob.yaml must be created and work
+        run: |
+          kubectl apply -f CronJob.yaml
+          kubectl get cronjob blackjack-drill
+          # Do not wait 10 minutes: start one drill by hand from the CronJob's plan
+          kubectl create job drill-now --from=cronjob/blackjack-drill
+          kubectl wait --for=condition=complete job/drill-now --timeout=90s
+          kubectl logs job/drill-now | grep -F "Advice: HIT"
+
+  # 5. Publish the image to GitHub Packages, only from main and only if all is green
+  publish:
+    needs: kubernetes
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # ghcr.io only accepts lower-case names, but GitHub user names can have
+      # capitals. ${VAR,,} is bash for "VAR in lower case".
+      - name: Owner name in lower case
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          # a temporary password GitHub makes for every run, I do not create it
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # 1.0 = the version, latest = newest build, the sha = this exact commit
+          tags: |
+            ghcr.io/${{ env.OWNER }}/blackjack:1.0
+            ghcr.io/${{ env.OWNER }}/blackjack:latest
+            ghcr.io/${{ env.OWNER }}/blackjack:${{ github.sha }}

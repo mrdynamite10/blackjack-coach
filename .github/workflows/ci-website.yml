@@ -1,0 +1,42 @@
+# ci-website.yml - the second pipeline: the program WITH its interface.
+# ci.yml tests the coach from the command line. This one tests it through
+# the website, the way a player would use it.
+name: CI Website
+
+on:
+  push:
+    branches: [main, broken]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  website-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        # server.py runs "docker run blackjack:1.0", so the image must exist here
+        run: docker build -t blackjack:1.0 .
+
+      - name: Check server.py for syntax errors
+        run: python3 -m py_compile server.py
+
+      - name: Start the server and run the website tests
+        run: |
+          set -o pipefail
+          # & = run in the background, so this step can go on
+          python3 server.py &
+          # wait (max 10 s) until the server answers
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -s http://localhost:8000 > /dev/null && break
+            sleep 1
+          done
+          sh test-web.sh | tee website-test-results.txt
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-test-results
+          path: website-test-results.txt
