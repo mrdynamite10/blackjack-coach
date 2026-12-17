@@ -1,0 +1,39 @@
+# alerts.yml - conditions Prometheus checks all the time.
+# When one stays true long enough, the alert "fires".
+# I can see them at http://localhost:9090/alerts
+# (a real company would also send a message to someone's phone)
+
+groups:
+  - name: blackjack-alerts
+    rules:
+      # 1. The website does not answer at all
+      - alert: CoachWebsiteDown
+        # "up" is made by Prometheus itself: 1 = the last visit worked, 0 = it did not
+        expr: up{job="blackjack-website"} == 0
+        # must be true for 15 s, so one missed visit does not wake anyone up
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "The blackjack coach website is down"
+
+      # 2. Many requests are bad input (someone typing nonsense, or a broken page)
+      - alert: CoachManyErrors
+        # rate(...[1m]) = per second, averaged over the last minute.
+        # 0.2 per second = about one error every 5 seconds.
+        expr: rate(blackjack_hands_total{result="error"}[1m]) > 0.2
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many hands are coming in with bad input"
+
+      # 3. My own one: players keep asking about hands that are already bust.
+      #    Not a server problem, but a sign the page does not explain itself well.
+      - alert: PlayersKeepBusting
+        expr: increase(blackjack_advice_total{advice="BUST"}[5m]) > 10
+        for: 30s
+        labels:
+          severity: info
+        annotations:
+          summary: "More than 10 bust hands in 5 minutes"

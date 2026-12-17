@@ -1,0 +1,27 @@
+# prometheus.yml - tells Prometheus WHAT to watch and HOW OFTEN.
+# Prometheus "scrapes" (visits) a /metrics page, reads the numbers,
+# and stores them with the time. That is a time series.
+
+global:
+  # Visit every 5 seconds (default is 1 minute; short = I see results fast)
+  scrape_interval: 5s
+  # Check the alert rules every 5 seconds too
+  evaluation_interval: 5s
+
+# The alert rules live in their own file
+rule_files:
+  # path INSIDE the Prometheus container (docker-compose.yml copies it there)
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # My website (server.py). It runs on my computer, not in Docker, so the
+  # Prometheus container reaches it through host.docker.internal.
+  - job_name: blackjack-website
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+
+  # Prometheus watching itself: a quick way to see that it works at all
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
