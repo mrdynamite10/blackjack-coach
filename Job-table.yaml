@@ -1,0 +1,54 @@
+# Job-table.yaml - MANY Pods from ONE Job: a full blackjack table.
+#
+# Job.yaml starts one Pod. This one starts five, one per seat at the table,
+# and each seat gets a different hand:
+#   seat 0: 10 6 vs 6 -> STAND      seat 3: 6 5 vs 9  -> DOUBLE
+#   seat 1: A 7 vs 10 -> HIT        seat 4: A K vs 7  -> blackjack
+#   seat 2: 8 8 vs 5  -> SPLIT
+#
+# How does each Pod know its seat? With completionMode: Indexed,
+# Kubernetes numbers the Pods 0, 1, 2, 3, 4 and gives each one its number
+# in the variable JOB_COMPLETION_INDEX. My program reads that variable
+# when it gets "--seat" without a number.
+#
+#   kubectl apply -f Job-table.yaml
+#   kubectl get pods -l job-name=blackjack-table      -> 5 Pods
+#   kubectl logs -l job-name=blackjack-table --prefix -> 5 different answers
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: blackjack-table
+  labels:
+    app: blackjack
+spec:
+  # The Job is complete when 5 Pods have finished successfully
+  completions: 5
+  # At most 3 Pods run at the same time (like 3 dealers for 5 seats).
+  # Set it to 5 and all seats play at once; set it to 1 and they go one by one.
+  parallelism: 3
+  # Indexed = every Pod gets its own number, 0 to 4
+  completionMode: Indexed
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: blackjack
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: seat
+          image: blackjack:1.0
+          imagePullPolicy: IfNotPresent
+          # No seat number here: the program takes it from JOB_COMPLETION_INDEX
+          args: ["--seat"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "8Mi"
+            limits:
+              cpu: "200m"
+              memory: "32Mi"

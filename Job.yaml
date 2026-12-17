@@ -1,0 +1,51 @@
+# Job.yaml - ONE Pod, ONE hand. This Job is supposed to SUCCEED.
+#
+#   kubectl apply -f Job.yaml
+#   kubectl logs job/blackjack-job
+#   -> You: A 7 = soft 18 | Dealer: 9 | Advice: HIT | Bust risk: 0.0%
+
+# Which part of the Kubernetes API knows what a "Job" is
+apiVersion: batch/v1
+# A Job = run something until it finishes, then stop (it does not restart forever)
+kind: Job
+metadata:
+  # The name I use in kubectl commands
+  name: blackjack-job
+  # A label is a tag. With it, "kubectl get jobs -l app=blackjack" finds all my Jobs.
+  labels:
+    app: blackjack
+spec:
+  # Do not retry after a failure. A wrong hand will not become right on try 2.
+  backoffLimit: 0
+  # Delete the finished Job by itself after 10 minutes, so old ones don't pile up
+  ttlSecondsAfterFinished: 600
+  # template = the plan for the Pod this Job creates
+  template:
+    metadata:
+      labels:
+        app: blackjack
+    spec:
+      # When the program ends, the Pod is done. Jobs allow Never or OnFailure only.
+      restartPolicy: Never
+      # Security for the whole Pod: refuse to start as root,
+      # and use user 65534 ("nobody"), the same as USER in my Dockerfile
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: coach
+          # The image built with: docker build -t blackjack:1.0 .
+          image: blackjack:1.0
+          # Use my local image. Only download if it is missing (it is never online here).
+          imagePullPolicy: IfNotPresent
+          # Arguments for /blackjack: dealer shows 9, I have an ace and a 7
+          args: ["9", "A", "7"]
+          resources:
+            # requests = what the scheduler keeps free for this Pod
+            requests:
+              cpu: "50m"         # 50 thousandths of one CPU core
+              memory: "8Mi"
+            # limits = the hard ceiling. Above the memory limit the Pod is killed.
+            limits:
+              cpu: "200m"
+              memory: "32Mi"

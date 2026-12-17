@@ -1,0 +1,58 @@
+# CronJob.yaml - the same hand, again and again, on a timer.
+#
+# A Job runs ONCE. A CronJob is a Job with an alarm clock: on every
+# tick of the schedule it creates a brand new Job, which creates a Pod.
+# Here it is a "daily drill": every 10 minutes the coach replays the
+# hardest hand in blackjack, 16 against a 10 (the answer is still HIT).
+#
+#   kubectl apply -f CronJob.yaml
+#   kubectl get cronjob                                    -> see the schedule
+#   kubectl create job drill-now --from=cronjob/blackjack-drill   (don't wait 10 min)
+#   kubectl logs job/drill-now
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: blackjack-drill
+  labels:
+    app: blackjack
+spec:
+  # The 5 fields of a schedule:
+  #   minute  hour  day-of-month  month  day-of-week
+  #   */10    *     *             *      *
+  # "*/10" in the minute field = every 10 minutes. Other examples:
+  #   "0 20 * * 5"  every Friday at 20:00 (casino night)
+  #   "0 9 * * *"   every day at 9:00
+  schedule: "*/10 * * * *"
+  # If one drill is still running when the next one is due, skip the new one
+  concurrencyPolicy: Forbid
+  # Keep the last 3 good Jobs and the last failed one, so I can read their logs.
+  # Older ones are deleted by themselves.
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  # jobTemplate = the plan for every Job the CronJob creates (same shape as Job.yaml)
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: blackjack
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+          containers:
+            - name: coach
+              image: blackjack:1.0
+              imagePullPolicy: IfNotPresent
+              # dealer 10, my hand 10 6 -> hard 16 vs 10 -> HIT
+              args: ["10", "10", "6"]
+              resources:
+                requests:
+                  cpu: "50m"
+                  memory: "8Mi"
+                limits:
+                  cpu: "200m"
+                  memory: "32Mi"

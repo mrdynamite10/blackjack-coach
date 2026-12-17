@@ -1,0 +1,42 @@
+# Job-bad.yaml - this Job is supposed to FAIL, on purpose.
+#
+# Five aces cannot exist in one deck, so the program exits with code 3.
+# Kubernetes sees "exit code is not 0" and marks the Job as Failed.
+# The pipeline checks that this really happens: a program that accepts
+# nonsense is a bug too.
+#
+#   kubectl apply -f Job-bad.yaml
+#   kubectl get jobs                      -> blackjack-bad-job  Failed
+#   kubectl logs job/blackjack-bad-job    -> Error: one deck has only 4 of each card...
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: blackjack-bad-job
+  labels:
+    app: blackjack
+spec:
+  # 0 retries: without this, Kubernetes would try 6 times before giving up
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: blackjack
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: coach
+          image: blackjack:1.0
+          imagePullPolicy: IfNotPresent
+          # Dealer ace + four aces in my hand = five aces -> exit code 3
+          args: ["A", "A", "A", "A", "A"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "8Mi"
+            limits:
+              cpu: "200m"
+              memory: "32Mi"
